@@ -1,0 +1,1432 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<meta name="theme-color" content="#0d1117">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="VerifiCheck">
+<meta name="description" content="Verificador de cédulas y nombres duplicados con IA visual. Lee listas escritas a mano.">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Outfit:wght@300;400;600;700;900&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<title>VerifiCheck</title>
+
+<style>
+/* ═══════════════════════════════════════════
+   RESET & VARIABLES
+═══════════════════════════════════════════ */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+:root {
+  --bg:        #0d1117;
+  --bg2:       #161b22;
+  --bg3:       #1c2230;
+  --border:    rgba(255,255,255,0.08);
+  --border2:   rgba(255,255,255,0.14);
+  --text:      #e6edf3;
+  --muted:     #7d8590;
+  --green:     #2dff7e;
+  --green-dim: rgba(45,255,126,0.12);
+  --red:       #ff4d6d;
+  --red-dim:   rgba(255,77,109,0.12);
+  --blue:      #58a6ff;
+  --blue-dim:  rgba(88,166,255,0.12);
+  --amber:     #f0b429;
+  --amber-dim: rgba(240,180,41,0.12);
+  --mono:      'DM Mono', monospace;
+  --sans:      'Outfit', sans-serif;
+  --radius:    12px;
+  --radius-sm: 7px;
+}
+
+html { scroll-behavior: smooth; }
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+  min-height: 100vh;
+  line-height: 1.6;
+  overflow-x: hidden;
+}
+
+/* noise texture overlay */
+body::before {
+  content: '';
+  position: fixed; inset: 0;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)' opacity='0.03'/%3E%3C/svg%3E");
+  pointer-events: none; z-index: 0; opacity: 0.4;
+}
+
+::-webkit-scrollbar { width: 5px; height: 5px; }
+::-webkit-scrollbar-track { background: var(--bg2); }
+::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 10px; }
+
+/* ═══════════════════════════════════════════
+   ANIMATIONS
+═══════════════════════════════════════════ */
+@keyframes fadeUp   { from { opacity:0; transform:translateY(16px); } to { opacity:1; transform:none; } }
+@keyframes spin     { to { transform: rotate(360deg); } }
+@keyframes pulse    { 0%,100%{opacity:1} 50%{opacity:.45} }
+@keyframes scanline { 0%{transform:translateY(-100%)} 100%{transform:translateY(400%)} }
+@keyframes glow     { 0%,100%{box-shadow:0 0 20px rgba(45,255,126,.3)} 50%{box-shadow:0 0 40px rgba(45,255,126,.6)} }
+@keyframes blink    { 0%,100%{opacity:1} 49%{opacity:1} 50%{opacity:0} }
+
+.fade-up  { animation: fadeUp .4s cubic-bezier(.16,1,.3,1) both; }
+.spinning { animation: spin .75s linear infinite; }
+.pulsing  { animation: pulse 1.4s ease-in-out infinite; }
+
+/* ═══════════════════════════════════════════
+   LAYOUT
+═══════════════════════════════════════════ */
+.wrapper {
+  position: relative; z-index: 1;
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 0 20px 60px;
+}
+
+/* ═══════════════════════════════════════════
+   HEADER / NAV
+═══════════════════════════════════════════ */
+header {
+  position: sticky; top: 0; z-index: 100;
+  background: rgba(13,17,23,.88);
+  backdrop-filter: blur(20px) saturate(180%);
+  border-bottom: 1px solid var(--border);
+  padding: 0 20px;
+}
+
+.header-inner {
+  max-width: 1280px; margin: 0 auto;
+  display: flex; align-items: center; gap: 16px;
+  height: 64px;
+}
+
+.logo {
+  font-family: var(--sans);
+  font-size: 20px; font-weight: 900;
+  letter-spacing: -0.5px;
+  color: var(--text);
+  display: flex; align-items: center; gap: 10px;
+  text-decoration: none;
+}
+
+.logo-icon {
+  width: 34px; height: 34px;
+  background: var(--green);
+  border-radius: 8px;
+  display: grid; place-items: center;
+  font-size: 18px;
+  box-shadow: 0 0 16px rgba(45,255,126,.4);
+}
+
+.logo-text span { color: var(--green); }
+
+.header-badge {
+  font-family: var(--mono);
+  font-size: 10px; font-weight: 500;
+  background: var(--green-dim);
+  color: var(--green);
+  border: 1px solid rgba(45,255,126,.25);
+  padding: 3px 9px; border-radius: 20px;
+  letter-spacing: .5px;
+}
+
+.header-status {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 11px; color: var(--muted);
+  display: flex; align-items: center; gap: 6px;
+}
+
+.status-dot {
+  width: 7px; height: 7px;
+  border-radius: 50%;
+  background: var(--green);
+  box-shadow: 0 0 8px var(--green);
+  animation: pulse 2s ease-in-out infinite;
+}
+
+/* ═══════════════════════════════════════════
+   HERO
+═══════════════════════════════════════════ */
+.hero {
+  padding: 56px 0 40px;
+  text-align: center;
+}
+
+.hero-eyebrow {
+  font-family: var(--mono);
+  font-size: 11px; font-weight: 500;
+  color: var(--green);
+  letter-spacing: 3px;
+  text-transform: uppercase;
+  margin-bottom: 16px;
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+}
+
+.hero-eyebrow::before,
+.hero-eyebrow::after {
+  content: '';
+  width: 32px; height: 1px;
+  background: linear-gradient(90deg, transparent, var(--green));
+}
+.hero-eyebrow::after { transform: scaleX(-1); }
+
+.hero h1 {
+  font-size: clamp(36px, 6vw, 72px);
+  font-weight: 900;
+  letter-spacing: -2px;
+  line-height: 1.0;
+  margin-bottom: 16px;
+  background: linear-gradient(135deg, #fff 0%, #7d8590 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+.hero h1 .accent {
+  background: linear-gradient(135deg, var(--green) 0%, #00c9ff 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+.hero-sub {
+  font-size: 16px; color: var(--muted);
+  max-width: 520px; margin: 0 auto 32px;
+  font-weight: 300;
+}
+
+.hero-features {
+  display: flex; flex-wrap: wrap;
+  justify-content: center; gap: 10px;
+  margin-bottom: 0;
+}
+
+.feature-pill {
+  font-family: var(--mono);
+  font-size: 11px;
+  padding: 6px 14px;
+  border-radius: 20px;
+  border: 1px solid var(--border2);
+  color: var(--muted);
+  background: var(--bg2);
+  display: flex; align-items: center; gap: 6px;
+}
+
+/* ═══════════════════════════════════════════
+   CARDS GRID
+═══════════════════════════════════════════ */
+.grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  margin-top: 32px;
+}
+
+@media (max-width: 768px) {
+  .grid-2 { grid-template-columns: 1fr; }
+  .hero h1 { letter-spacing: -1px; }
+}
+
+.card {
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 28px;
+  position: relative;
+  overflow: hidden;
+  transition: border-color .2s;
+}
+
+.card:hover { border-color: var(--border2); }
+
+.card-accent {
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  height: 2px;
+}
+
+.card-label {
+  font-family: var(--mono);
+  font-size: 10px; font-weight: 500;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: 20px;
+  display: flex; align-items: center; gap: 8px;
+}
+
+.label-dot {
+  width: 6px; height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+/* ═══════════════════════════════════════════
+   UPLOAD ZONE
+═══════════════════════════════════════════ */
+.upload-zone {
+  border: 2px dashed var(--border2);
+  border-radius: var(--radius-sm);
+  padding: 36px 24px;
+  text-align: center;
+  cursor: pointer;
+  transition: all .2s;
+  position: relative;
+}
+
+.upload-zone:hover {
+  border-color: var(--green);
+  background: var(--green-dim);
+}
+
+.upload-zone input {
+  position: absolute; inset: 0;
+  opacity: 0; width: 100%; height: 100%;
+  cursor: pointer;
+}
+
+.upload-icon { font-size: 40px; margin-bottom: 12px; display: block; }
+
+.upload-text {
+  font-family: var(--mono);
+  font-size: 12px; color: var(--muted);
+  line-height: 1.7;
+}
+
+.upload-text strong { color: var(--green); }
+
+/* ═══════════════════════════════════════════
+   COLUMN CONFIG
+═══════════════════════════════════════════ */
+.col-config {
+  display: none;
+  margin-top: 16px;
+  gap: 12px;
+}
+
+.col-config.show { display: flex; flex-wrap: wrap; }
+
+.col-group { flex: 1; min-width: 140px; }
+
+.col-group label {
+  font-family: var(--mono);
+  font-size: 10px; color: var(--muted);
+  letter-spacing: 1px;
+  display: block; margin-bottom: 6px;
+}
+
+select {
+  width: 100%;
+  background: var(--bg3);
+  border: 1px solid var(--border2);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 12px;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  outline: none;
+  cursor: pointer;
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='%237d8590' viewBox='0 0 16 16'%3E%3Cpath d='M7.247 11.14 2.451 5.658C1.885 5.013 2.345 4 3.204 4h9.592a1 1 0 0 1 .753 1.659l-4.796 5.48a1 1 0 0 1-1.506 0z'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+}
+
+select:focus { border-color: var(--blue); }
+
+/* ═══════════════════════════════════════════
+   BUTTONS
+═══════════════════════════════════════════ */
+.btn-row { display: flex; gap: 10px; margin-top: 16px; flex-wrap: wrap; }
+
+.btn {
+  font-family: var(--mono);
+  font-size: 12px; font-weight: 500;
+  letter-spacing: .5px;
+  padding: 10px 20px;
+  border-radius: var(--radius-sm);
+  border: none;
+  cursor: pointer;
+  transition: all .15s;
+  display: inline-flex; align-items: center; gap: 7px;
+  white-space: nowrap;
+}
+
+.btn:disabled { opacity: .35; cursor: not-allowed; pointer-events: none; }
+
+.btn-green {
+  background: var(--green); color: #0d1117; font-weight: 700;
+}
+.btn-green:hover { box-shadow: 0 0 20px rgba(45,255,126,.4); transform: translateY(-1px); }
+
+.btn-blue {
+  background: var(--blue); color: #0d1117; font-weight: 700;
+}
+.btn-blue:hover { box-shadow: 0 0 20px rgba(88,166,255,.4); transform: translateY(-1px); }
+
+.btn-red {
+  background: var(--red); color: #fff; font-weight: 700;
+}
+.btn-red:hover { box-shadow: 0 0 20px rgba(255,77,109,.4); transform: translateY(-1px); }
+
+.btn-ghost {
+  background: transparent;
+  border: 1px solid var(--border2);
+  color: var(--muted);
+}
+.btn-ghost:hover { border-color: var(--text); color: var(--text); }
+
+/* ═══════════════════════════════════════════
+   ALERT MESSAGES
+═══════════════════════════════════════════ */
+.alert {
+  font-family: var(--mono);
+  font-size: 12px;
+  padding: 11px 14px;
+  border-radius: var(--radius-sm);
+  margin-top: 12px;
+  display: flex; align-items: flex-start; gap: 8px;
+  line-height: 1.5;
+}
+
+.alert-green { background: var(--green-dim); border: 1px solid rgba(45,255,126,.25); color: var(--green); }
+.alert-red   { background: var(--red-dim);   border: 1px solid rgba(255,77,109,.25); color: var(--red); }
+.alert-blue  { background: var(--blue-dim);  border: 1px solid rgba(88,166,255,.25); color: var(--blue); }
+.alert-amber { background: var(--amber-dim); border: 1px solid rgba(240,180,41,.25); color: var(--amber); }
+
+/* ═══════════════════════════════════════════
+   CAMERA SECTION
+═══════════════════════════════════════════ */
+.camera-box {
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: #000;
+  aspect-ratio: 4/3;
+  position: relative;
+  display: flex; align-items: center; justify-content: center;
+  border: 1px solid var(--border);
+}
+
+#video {
+  width: 100%; height: 100%;
+  object-fit: cover; display: none;
+}
+
+#cam-preview {
+  width: 100%; height: 100%;
+  object-fit: contain; display: none;
+}
+
+.cam-placeholder {
+  text-align: center;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 12px;
+  padding: 20px;
+}
+
+.cam-placeholder .icon { font-size: 52px; display: block; margin-bottom: 14px; }
+
+/* scan line effect when camera on */
+.scan-overlay {
+  position: absolute; inset: 0;
+  pointer-events: none;
+  display: none;
+}
+
+.scan-overlay::after {
+  content: '';
+  position: absolute;
+  left: 0; right: 0;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--green), transparent);
+  animation: scanline 2.5s linear infinite;
+  opacity: .6;
+}
+
+.cam-active .scan-overlay { display: block; }
+
+/* OCR loading overlay */
+.ocr-overlay {
+  position: absolute; inset: 0;
+  background: rgba(13,17,23,.85);
+  display: none;
+  flex-direction: column;
+  align-items: center; justify-content: center;
+  gap: 14px;
+  backdrop-filter: blur(4px);
+}
+
+.ocr-overlay.show { display: flex; }
+
+.ocr-spinner {
+  width: 40px; height: 40px;
+  border: 3px solid var(--border2);
+  border-top-color: var(--green);
+  border-radius: 50%;
+  animation: spin .7s linear infinite;
+}
+
+.ocr-overlay-text {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--green);
+  animation: pulse 1.4s ease-in-out infinite;
+}
+
+/* ═══════════════════════════════════════════
+   OCR RESULTS TABLE (editable)
+═══════════════════════════════════════════ */
+.ocr-results { display: none; margin-top: 16px; }
+.ocr-results.show { display: block; animation: fadeUp .3s ease; }
+
+.ocr-results-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.ocr-count-badge {
+  font-family: var(--mono);
+  font-size: 13px; font-weight: 500;
+  color: var(--blue);
+  background: var(--blue-dim);
+  border: 1px solid rgba(88,166,255,.25);
+  padding: 4px 14px;
+  border-radius: 20px;
+  display: flex; align-items: center; gap: 6px;
+}
+
+.table-scroll {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+thead tr {
+  background: var(--bg3);
+  position: sticky; top: 0; z-index: 3;
+}
+
+th {
+  padding: 10px 12px;
+  text-align: left;
+  color: var(--muted);
+  font-size: 10px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+td { padding: 6px 8px; border-bottom: 1px solid rgba(255,255,255,.04); }
+tr:last-child td { border-bottom: none; }
+tr:hover td { background: rgba(255,255,255,.02); }
+
+.td-num { color: var(--muted); font-size: 10px; padding: 6px 12px; }
+
+.cell-input {
+  width: 100%;
+  background: rgba(255,255,255,.05);
+  border: 1px solid transparent;
+  border-radius: 4px;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 12px;
+  padding: 5px 8px;
+  outline: none;
+  transition: border-color .15s;
+}
+
+.cell-input:focus { border-color: var(--green); background: rgba(45,255,126,.05); }
+
+.del-btn {
+  background: rgba(255,77,109,.15);
+  border: 1px solid rgba(255,77,109,.25);
+  color: var(--red);
+  border-radius: 4px;
+  padding: 4px 8px;
+  cursor: pointer;
+  font-size: 11px;
+  transition: all .15s;
+}
+
+.del-btn:hover { background: rgba(255,77,109,.3); }
+
+/* ═══════════════════════════════════════════
+   RESULTS PANEL (full width)
+═══════════════════════════════════════════ */
+.results-panel {
+  display: none;
+  margin-top: 16px;
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+  animation: fadeUp .4s ease;
+}
+
+.results-panel.show { display: block; }
+
+.results-header {
+  padding: 20px 28px;
+  border-bottom: 1px solid var(--border);
+  display: flex; align-items: center; gap: 10px;
+}
+
+.results-title {
+  font-size: 15px; font-weight: 700;
+  display: flex; align-items: center; gap: 10px;
+}
+
+/* Stats row */
+.stats-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0;
+  border-bottom: 1px solid var(--border);
+}
+
+@media (max-width: 600px) {
+  .stats-grid { grid-template-columns: repeat(2,1fr); }
+}
+
+.stat-card {
+  padding: 20px 24px;
+  border-right: 1px solid var(--border);
+  position: relative;
+  overflow: hidden;
+}
+
+.stat-card:last-child { border-right: none; }
+
+.stat-card::before {
+  content: '';
+  position: absolute;
+  bottom: 0; left: 0; right: 0;
+  height: 2px;
+  opacity: 0;
+  transition: opacity .2s;
+}
+
+.stat-card:hover::before { opacity: 1; }
+
+.stat-icon { font-size: 18px; margin-bottom: 6px; }
+
+.stat-num {
+  font-family: var(--mono);
+  font-size: 36px; font-weight: 500;
+  line-height: 1;
+  margin-bottom: 4px;
+}
+
+.stat-label {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--muted);
+  letter-spacing: 1px;
+  text-transform: uppercase;
+}
+
+/* Source breakdown */
+.source-bar {
+  display: flex; align-items: center; gap: 12px;
+  padding: 14px 28px;
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+  background: rgba(255,255,255,.02);
+}
+
+.source-label {
+  font-family: var(--mono);
+  font-size: 10px; color: var(--muted);
+  letter-spacing: 1px;
+  margin-right: 4px;
+}
+
+.source-chip {
+  font-family: var(--mono);
+  font-size: 12px;
+  padding: 5px 14px;
+  border-radius: 20px;
+  display: flex; align-items: center; gap: 8px;
+}
+
+.source-chip span { font-size: 18px; font-weight: 700; }
+
+.source-total {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 13px;
+  display: flex; align-items: center; gap: 10px;
+  background: var(--bg3);
+  border: 1px solid var(--border2);
+  padding: 6px 16px;
+  border-radius: var(--radius-sm);
+}
+
+.source-total .big { font-size: 22px; font-weight: 700; color: var(--text); }
+
+/* Filters */
+.filter-bar {
+  display: flex; align-items: center; gap: 8px;
+  padding: 16px 28px;
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+
+.filter-btn {
+  font-family: var(--mono);
+  font-size: 11px;
+  padding: 6px 14px;
+  border-radius: 20px;
+  border: 1px solid var(--border2);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: all .15s;
+  letter-spacing: .5px;
+}
+
+.filter-btn:hover { border-color: var(--text); color: var(--text); }
+.filter-btn.active-all    { border-color: var(--blue);  color: var(--blue);  background: var(--blue-dim); }
+.filter-btn.active-ced    { border-color: var(--red);   color: var(--red);   background: var(--red-dim); }
+.filter-btn.active-nom    { border-color: var(--amber); color: var(--amber); background: var(--amber-dim); }
+.filter-btn.active-ok     { border-color: var(--green); color: var(--green); background: var(--green-dim); }
+
+.search-box {
+  margin-left: auto;
+  background: var(--bg3);
+  border: 1px solid var(--border2);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 12px;
+  padding: 7px 12px;
+  outline: none;
+  min-width: 200px;
+  transition: border-color .15s;
+}
+
+.search-box:focus { border-color: var(--blue); }
+.search-box::placeholder { color: var(--muted); }
+
+/* Results table */
+.results-table-wrap {
+  max-height: 450px;
+  overflow-y: auto;
+}
+
+.results-table th { background: var(--bg2); }
+
+.row-dup-ced  { background: rgba(255,77,109,.06) !important; }
+.row-dup-nom  { background: rgba(240,180,41,.06) !important; }
+.row-dup-both { background: rgba(255,77,109,.12) !important; }
+
+.cell-num   { color: var(--muted); font-size: 11px; padding: 11px 14px; white-space:nowrap; }
+.cell-src   { font-size: 11px; padding: 11px 14px; white-space:nowrap; }
+.cell-name  { padding: 11px 14px; max-width: 220px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.cell-ced   { padding: 11px 14px; white-space:nowrap; font-family: var(--mono); }
+.cell-status{ padding: 11px 14px; white-space:nowrap; }
+
+.tag {
+  font-family: var(--mono);
+  font-size: 10px; font-weight: 500;
+  padding: 3px 9px;
+  border-radius: 20px;
+  letter-spacing: .3px;
+  display: inline-block;
+  margin-right: 3px;
+}
+
+.tag-red   { background: var(--red-dim);   border:1px solid rgba(255,77,109,.3);  color: var(--red); }
+.tag-amber { background: var(--amber-dim); border:1px solid rgba(240,180,41,.3);  color: var(--amber); }
+.tag-green { background: var(--green-dim); border:1px solid rgba(45,255,126,.3);  color: var(--green); }
+
+.results-footer {
+  padding: 12px 28px;
+  border-top: 1px solid var(--border);
+  font-family: var(--mono);
+  font-size: 11px; color: var(--muted);
+  display: flex; justify-content: space-between; align-items: center;
+  flex-wrap: wrap; gap: 8px;
+}
+
+/* ═══════════════════════════════════════════
+   EMPTY STATE
+═══════════════════════════════════════════ */
+.empty-state {
+  text-align: center;
+  padding: 60px 24px;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 13px;
+}
+
+.empty-state .e-icon { font-size: 48px; display: block; margin-bottom: 14px; }
+
+/* ═══════════════════════════════════════════
+   FOOTER
+═══════════════════════════════════════════ */
+footer {
+  border-top: 1px solid var(--border);
+  padding: 20px;
+  text-align: center;
+  font-family: var(--mono);
+  font-size: 11px; color: var(--muted);
+  margin-top: 48px;
+}
+
+footer a { color: var(--green); text-decoration: none; }
+
+/* canvas hidden */
+canvas { display: none; }
+
+/* ═══════════════════════════════════════════
+   RESPONSIVE
+═══════════════════════════════════════════ */
+@media (max-width: 500px) {
+  .card { padding: 18px; }
+  .hero { padding: 36px 0 28px; }
+  .stats-grid { grid-template-columns: repeat(2,1fr); }
+  .source-total { margin-left: 0; }
+}
+</style>
+</head>
+<body>
+
+<!-- ═══ HEADER ═══ -->
+<header>
+  <div class="header-inner">
+    <a href="#" class="logo">
+      <div class="logo-icon">✓</div>
+      <div class="logo-text">Verifi<span>Check</span></div>
+    </a>
+    <div class="header-badge">IA VISUAL</div>
+    <div class="header-status" id="header-status">
+      <div class="status-dot"></div>
+      <span id="status-text">Listo</span>
+    </div>
+  </div>
+</header>
+
+<!-- ═══ MAIN ═══ -->
+<div class="wrapper">
+
+  <!-- HERO -->
+  <section class="hero fade-up">
+    <div class="hero-eyebrow">Sistema de Verificación</div>
+    <h1>Detecta duplicados<br><span class="accent">al instante</span></h1>
+    <p class="hero-sub">Carga tu Excel o fotografía una lista a mano. La IA transcribe y verifica cédulas y nombres repetidos automáticamente.</p>
+    <div class="hero-features">
+      <div class="feature-pill">📊 Lee Excel / CSV</div>
+      <div class="feature-pill">📷 Cámara en vivo</div>
+      <div class="feature-pill">🤖 IA transcribe listas</div>
+      <div class="feature-pill">🔴 Detecta duplicados</div>
+      <div class="feature-pill">👥 Cuenta personas</div>
+    </div>
+  </section>
+
+  <!-- GRID: Excel + Cámara -->
+  <div class="grid-2">
+
+    <!-- ═══ CARD EXCEL ═══ -->
+    <div class="card fade-up" style="animation-delay:.1s">
+      <div class="card-accent" style="background:linear-gradient(90deg,var(--green),#00c9ff)"></div>
+      <div class="card-label">
+        <div class="label-dot" style="background:var(--green);box-shadow:0 0 6px var(--green)"></div>
+        Cargar Archivo
+      </div>
+
+      <div class="upload-zone" id="excel-drop" ondragover="ev.preventDefault();this.style.borderColor='var(--green)'" ondragleave="this.style.borderColor=''" ondrop="handleExcelDrop(event)">
+        <input type="file" id="excel-input" accept=".xlsx,.xls,.csv" onchange="handleExcelFile(this.files[0])">
+        <span class="upload-icon">📊</span>
+        <div class="upload-text">
+          <strong>Click o arrastra</strong> tu archivo aquí<br>
+          <span style="font-size:11px;margin-top:4px;display:block;opacity:.7">.xlsx · .xls · .csv</span>
+        </div>
+      </div>
+
+      <div id="excel-alert"></div>
+
+      <div class="col-config" id="col-config">
+        <div class="col-group">
+          <label>Columna Cédula</label>
+          <select id="sel-ced" onchange="reVerificar()"></select>
+        </div>
+        <div class="col-group">
+          <label>Columna Nombre</label>
+          <select id="sel-nom" onchange="reVerificar()"></select>
+        </div>
+      </div>
+
+      <div class="btn-row">
+        <button class="btn btn-green" id="btn-verificar" disabled onclick="reVerificar()">🔍 Verificar</button>
+        <button class="btn btn-ghost" onclick="limpiarTodo()">✕ Limpiar</button>
+      </div>
+    </div>
+
+    <!-- ═══ CARD CÁMARA ═══ -->
+    <div class="card fade-up" style="animation-delay:.2s">
+      <div class="card-accent" style="background:linear-gradient(90deg,var(--blue),#a78bfa)"></div>
+      <div class="card-label">
+        <div class="label-dot" style="background:var(--blue);box-shadow:0 0 6px var(--blue)"></div>
+        Cámara — Lista a Mano
+      </div>
+
+      <div class="camera-box" id="camera-box">
+        <div class="cam-placeholder" id="cam-ph">
+          <span class="icon">📷</span>
+          Activa la cámara o sube una<br>foto de tu lista escrita a mano
+        </div>
+        <video id="video" autoplay playsinline></video>
+        <img id="cam-preview" alt="captura">
+        <div class="scan-overlay" id="scan-overlay"></div>
+        <div class="ocr-overlay" id="ocr-overlay">
+          <div class="ocr-spinner"></div>
+          <div class="ocr-overlay-text">Transcribiendo con IA...</div>
+        </div>
+      </div>
+
+      <canvas id="cam-canvas"></canvas>
+
+      <div class="btn-row">
+        <button class="btn btn-blue" id="btn-cam" onclick="toggleCam()">📷 Activar Cámara</button>
+        <button class="btn btn-green" id="btn-cap" onclick="capturar()" disabled>📸 Capturar</button>
+        <button class="btn btn-ghost" onclick="subir()">🖼 Subir Foto</button>
+        <button class="btn btn-ghost" id="btn-retry" onclick="retomar()" style="display:none">↺ Retomar</button>
+        <input type="file" id="img-file" accept="image/*" style="display:none" onchange="handleImgFile(this)">
+      </div>
+
+      <div id="ocr-alert"></div>
+
+      <!-- OCR Editable Results -->
+      <div class="ocr-results" id="ocr-results">
+        <div class="ocr-results-header">
+          <div class="card-label" style="margin:0">Registros Transcritos — edita si es necesario</div>
+          <div class="ocr-count-badge" id="ocr-count">👥 0 personas</div>
+        </div>
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Nombre Completo</th>
+                <th>Cédula / ID</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="ocr-tbody"></tbody>
+          </table>
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-green" onclick="agregarOCR()">➕ Agregar a verificación</button>
+          <button class="btn btn-ghost" style="font-size:11px" onclick="addOCRRow()">+ Fila</button>
+        </div>
+      </div>
+
+    </div>
+  </div><!-- /grid-2 -->
+
+  <!-- ═══ RESULTS PANEL ═══ -->
+  <div class="results-panel" id="results-panel">
+    <div class="results-header">
+      <div class="results-title">
+        <span>📋</span> Resultados de Verificación
+      </div>
+      <button class="btn btn-ghost" style="margin-left:auto;font-size:11px" onclick="exportarCSV()">⬇ Exportar CSV</button>
+    </div>
+
+    <!-- Stats -->
+    <div class="stats-grid">
+      <div class="stat-card">
+        <div class="stat-icon">📋</div>
+        <div class="stat-num" id="s-total" style="color:var(--blue)">0</div>
+        <div class="stat-label">Total en Lista</div>
+        <div style="position:absolute;bottom:0;left:0;right:0;height:2px;background:var(--blue);opacity:.4"></div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-icon">🔴</div>
+        <div class="stat-num" id="s-ced" style="color:var(--red)">0</div>
+        <div class="stat-label">Cédulas Dup.</div>
+        <div style="position:absolute;bottom:0;left:0;right:0;height:2px;background:var(--red);opacity:.4"></div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-icon">🟡</div>
+        <div class="stat-num" id="s-nom" style="color:var(--amber)">0</div>
+        <div class="stat-label">Nombres Rep.</div>
+        <div style="position:absolute;bottom:0;left:0;right:0;height:2px;background:var(--amber);opacity:.4"></div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-icon">✅</div>
+        <div class="stat-num" id="s-ok" style="color:var(--green)">0</div>
+        <div class="stat-label">Limpios</div>
+        <div style="position:absolute;bottom:0;left:0;right:0;height:2px;background:var(--green);opacity:.4"></div>
+      </div>
+    </div>
+
+    <!-- Source breakdown -->
+    <div class="source-bar" id="source-bar"></div>
+
+    <!-- Filters -->
+    <div class="filter-bar">
+      <button class="filter-btn active-all" id="fb-all"  onclick="filtrar('all')">Todos</button>
+      <button class="filter-btn" id="fb-ced"  onclick="filtrar('ced')">⚠ Céd. Dup.</button>
+      <button class="filter-btn" id="fb-nom"  onclick="filtrar('nom')">⚠ Nom. Rep.</button>
+      <button class="filter-btn" id="fb-ok"   onclick="filtrar('ok')">✓ Limpios</button>
+      <input class="search-box" type="text" id="search" placeholder="🔍 Buscar nombre o cédula..." oninput="filtrar(currentFilter)">
+    </div>
+
+    <!-- Table -->
+    <div class="results-table-wrap">
+      <table class="results-table">
+        <thead>
+          <tr>
+            <th>Fila</th>
+            <th>Fuente</th>
+            <th>Nombre</th>
+            <th>Cédula</th>
+            <th>Estado</th>
+          </tr>
+        </thead>
+        <tbody id="res-tbody"></tbody>
+      </table>
+    </div>
+
+    <div class="results-footer">
+      <span id="res-count">0 registros</span>
+      <span id="res-problems" style="color:var(--red)"></span>
+    </div>
+  </div>
+
+</div><!-- /wrapper -->
+
+<footer>
+  VerifiCheck &mdash; Verificador con IA · <a href="#">Hecho con Claude</a>
+</footer>
+
+<!-- ═══════════════════════════════════════════
+     JAVASCRIPT
+═══════════════════════════════════════════ -->
+<script>
+// ── STATE ─────────────────────────────────────────────────────
+let allRows     = [];   // {nombre, cedula, _row, _src}
+let processed   = [];   // + {_dupCed, _dupNom}
+let ocrRowsData = [];   // editable OCR rows
+let streamRef   = null;
+let camActive   = false;
+let currentFilter = 'all';
+
+// ── UTILS ─────────────────────────────────────────────────────
+function norm(s=''){
+  return s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,' ').trim();
+}
+
+function setStatus(msg){ document.getElementById('status-text').textContent = msg; }
+
+function showAlert(id, type, msg){
+  document.getElementById(id).innerHTML = msg
+    ? `<div class="alert alert-${type}">${msg}</div>` : '';
+}
+
+function esc(s){ return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+
+// ── DUPLICATE DETECTION ───────────────────────────────────────
+function detectDups(rows){
+  const cc={}, nc={};
+  rows.forEach(r=>{
+    const c=String(r.cedula||'').trim();
+    const n=norm(r.nombre);
+    if(c) cc[c]=(cc[c]||0)+1;
+    if(n) nc[n]=(nc[n]||0)+1;
+  });
+  return rows.map((r,i)=>{
+    const c=String(r.cedula||'').trim();
+    const n=norm(r.nombre);
+    return {...r, _idx:i, _dupCed:!!(c&&cc[c]>1), _dupNom:!!(n&&nc[n]>1)};
+  });
+}
+
+// ── EXCEL ─────────────────────────────────────────────────────
+function handleExcelDrop(e){
+  e.preventDefault();
+  document.getElementById('excel-drop').style.borderColor='';
+  const f=e.dataTransfer.files[0];
+  if(f) handleExcelFile(f);
+}
+
+function handleExcelFile(file){
+  if(!file) return;
+  showAlert('excel-alert','blue','<span class="spinning">⠋</span> Cargando '+esc(file.name)+'...');
+  setStatus('Leyendo Excel...');
+
+  // Load XLSX if not already loaded
+  const doRead = ()=>{
+    const reader=new FileReader();
+    reader.onload=e=>{
+      try{
+        const wb=XLSX.read(e.target.result,{type:'binary'});
+        const ws=wb.Sheets[wb.SheetNames[0]];
+        const json=XLSX.utils.sheet_to_json(ws,{defval:''});
+        if(!json.length){ showAlert('excel-alert','red','El archivo está vacío.'); return; }
+        const cols=Object.keys(json[0]);
+        setupColSelectors(cols);
+        const cc=document.getElementById('sel-ced').value;
+        const nc=document.getElementById('sel-nom').value;
+        const mapped=json.map((r,i)=>({
+          nombre:String(r[nc]||''),
+          cedula:String(r[cc]||''),
+          _row:i+2, _src:'📊 Excel',
+          _raw:r, _cc:cc, _nc:nc
+        }));
+        allRows=[...mapped];
+        procesarYMostrar();
+        showAlert('excel-alert','green','✓ '+file.name+' · '+json.length+' registros · '+wb.SheetNames.length+' hoja(s)');
+        document.getElementById('btn-verificar').disabled=false;
+        setStatus(json.length+' registros cargados');
+      }catch(err){
+        showAlert('excel-alert','red','✕ Error: '+err.message);
+        setStatus('Error');
+      }
+    };
+    reader.readAsBinaryString(file);
+  };
+
+  if(window.XLSX){ doRead(); }
+  else{
+    const s=document.createElement('script');
+    s.src='https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
+    s.onload=doRead;
+    document.head.appendChild(s);
+  }
+}
+
+function setupColSelectors(cols){
+  const cedKw=['cedula','cédula','cc','dni','id','documento','ced'];
+  const nomKw=['nombre','name','apellido','persona','completo'];
+  const cedCol=cols.find(c=>cedKw.some(k=>c.toLowerCase().includes(k)))||cols[0]||'';
+  const nomCol=cols.find(c=>nomKw.some(k=>c.toLowerCase().includes(k)))||cols[1]||cols[0]||'';
+  const sc=document.getElementById('sel-ced');
+  const sn=document.getElementById('sel-nom');
+  const opts=cols.map(c=>`<option value="${esc(c)}">${esc(c)}</option>`).join('');
+  sc.innerHTML=opts; sn.innerHTML=opts;
+  sc.value=cedCol; sn.value=nomCol;
+  document.getElementById('col-config').classList.add('show');
+}
+
+function reVerificar(){
+  const cc=document.getElementById('sel-ced').value;
+  const nc=document.getElementById('sel-nom').value;
+  allRows=allRows.map(r=>{
+    if(r._src==='📊 Excel'&&r._raw){
+      return {...r, nombre:String(r._raw[nc]||''), cedula:String(r._raw[cc]||''), _cc:cc, _nc:nc};
+    }
+    return r;
+  });
+  procesarYMostrar();
+}
+
+// ── PROCESS & RENDER ──────────────────────────────────────────
+function procesarYMostrar(){
+  processed=detectDups(allRows);
+  renderStats();
+  renderSourceBar();
+  currentFilter='all';
+  activateFilter('all');
+  renderTable(processed);
+  document.getElementById('results-panel').classList.add('show');
+}
+
+function renderStats(){
+  const total=processed.length;
+  const ced=processed.filter(r=>r._dupCed).length;
+  const nom=processed.filter(r=>r._dupNom).length;
+  const ok=processed.filter(r=>!r._dupCed&&!r._dupNom).length;
+  document.getElementById('s-total').textContent=total;
+  document.getElementById('s-ced').textContent=ced;
+  document.getElementById('s-nom').textContent=nom;
+  document.getElementById('s-ok').textContent=ok;
+}
+
+function renderSourceBar(){
+  const sources={};
+  processed.forEach(r=>{ sources[r._src]=(sources[r._src]||0)+1; });
+  const colors={'📊 Excel':['var(--green)','var(--green-dim)','rgba(45,255,126,.25)'],
+                '📷 Foto':['var(--blue)','var(--blue-dim)','rgba(88,166,255,.25)']};
+  let html='<span class="source-label">CANTIDAD POR FUENTE:</span>';
+  Object.entries(sources).forEach(([src,cnt])=>{
+    const [col,bg,brd]=colors[src]||['var(--muted)','rgba(255,255,255,.05)','var(--border)'];
+    html+=`<div class="source-chip" style="background:${bg};border:1px solid ${brd};color:${col}">
+      ${src} <span style="color:${col}">${cnt}</span> <small style="color:var(--muted);font-size:10px">personas</small>
+    </div>`;
+  });
+  html+=`<div class="source-total"><span style="color:var(--muted);font-size:10px">TOTAL</span><span class="big">${processed.length}</span></div>`;
+  document.getElementById('source-bar').innerHTML=html;
+}
+
+function filtrar(tipo){
+  currentFilter=tipo;
+  activateFilter(tipo);
+  const s=document.getElementById('search').value.toLowerCase();
+  let list=processed;
+  if(tipo==='ced') list=list.filter(r=>r._dupCed);
+  else if(tipo==='nom') list=list.filter(r=>r._dupNom);
+  else if(tipo==='ok')  list=list.filter(r=>!r._dupCed&&!r._dupNom);
+  if(s) list=list.filter(r=>norm(r.nombre).includes(norm(s))||String(r.cedula).includes(s));
+  renderTable(list);
+}
+
+function activateFilter(tipo){
+  ['all','ced','nom','ok'].forEach(t=>{
+    const el=document.getElementById('fb-'+t);
+    el.className='filter-btn'+(t===tipo?' active-'+t:'');
+  });
+}
+
+function renderTable(list){
+  const tbody=document.getElementById('res-tbody');
+  if(!list.length){
+    tbody.innerHTML=`<tr><td colspan="5"><div class="empty-state"><span class="e-icon">🔍</span>Sin registros para este filtro</div></td></tr>`;
+    document.getElementById('res-count').textContent='0 registros';
+    document.getElementById('res-problems').textContent='';
+    return;
+  }
+
+  tbody.innerHTML=list.map(r=>{
+    const rc=(r._dupCed&&r._dupNom)?'row-dup-both':r._dupCed?'row-dup-ced':r._dupNom?'row-dup-nom':'';
+    const tags=(r._dupCed?`<span class="tag tag-red">⚠ CÉD DUP</span>`:'')
+              +(r._dupNom?`<span class="tag tag-amber">⚠ NOM REP</span>`:'')
+              +(!r._dupCed&&!r._dupNom?`<span class="tag tag-green">✓ OK</span>`:'');
+    const nameStyle=r._dupNom?'color:var(--amber);font-weight:600':'';
+    const cedStyle=r._dupCed?'color:var(--red);font-weight:600':'font-family:var(--mono)';
+    return `<tr class="${rc}">
+      <td class="cell-num">⬛ ${r._row}</td>
+      <td class="cell-src">${esc(r._src)}</td>
+      <td class="cell-name" style="${nameStyle}" title="${esc(r.nombre)}">${esc(r.nombre)||'<span style="color:var(--muted);font-style:italic">—</span>'}</td>
+      <td class="cell-ced" style="${cedStyle}">${esc(r.cedula)||'<span style="color:var(--muted);font-style:italic">—</span>'}</td>
+      <td class="cell-status">${tags}</td>
+    </tr>`;
+  }).join('');
+
+  const probs=list.filter(r=>r._dupCed||r._dupNom).length;
+  document.getElementById('res-count').textContent=list.length+' registros';
+  document.getElementById('res-problems').textContent=probs>0?`⚠ ${probs} con problemas`:'';
+}
+
+// ── EXPORT CSV ────────────────────────────────────────────────
+function exportarCSV(){
+  const headers=['Fila','Fuente','Nombre','Cedula','Cedula Duplicada','Nombre Repetido'];
+  const rows=processed.map(r=>[r._row,r._src,r.nombre,r.cedula,r._dupCed?'SÍ':'NO',r._dupNom?'SÍ':'NO']);
+  const csv=[headers,...rows].map(r=>r.map(c=>`"${String(c).replace(/"/g,'""')}"`).join(',')).join('\n');
+  const blob=new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'});
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(blob);
+  a.download='verificacheck_resultados.csv';
+  a.click();
+}
+
+// ── CAMERA ────────────────────────────────────────────────────
+async function toggleCam(){
+  if(camActive){ pararCam(); return; }
+  try{
+    streamRef=await navigator.mediaDevices.getUserMedia({
+      video:{facingMode:'environment',width:{ideal:1920}}
+    });
+    const v=document.getElementById('video');
+    v.srcObject=streamRef; v.style.display='block';
+    document.getElementById('cam-ph').style.display='none';
+    document.getElementById('cam-preview').style.display='none';
+    document.getElementById('camera-box').classList.add('cam-active');
+    document.getElementById('btn-cam').textContent='⏹ Detener';
+    document.getElementById('btn-cam').className='btn btn-red';
+    document.getElementById('btn-cap').disabled=false;
+    document.getElementById('btn-retry').style.display='none';
+    camActive=true;
+    setStatus('Cámara activa');
+  }catch(e){
+    showAlert('ocr-alert','red','✕ Cámara: '+e.message);
+  }
+}
+
+function pararCam(){
+  streamRef?.getTracks().forEach(t=>t.stop());
+  streamRef=null;
+  document.getElementById('video').style.display='none';
+  document.getElementById('cam-ph').style.display='flex';
+  document.getElementById('camera-box').classList.remove('cam-active');
+  document.getElementById('btn-cam').textContent='📷 Activar Cámara';
+  document.getElementById('btn-cam').className='btn btn-blue';
+  document.getElementById('btn-cap').disabled=true;
+  camActive=false;
+  setStatus('Listo');
+}
+
+function capturar(){
+  const v=document.getElementById('video');
+  const c=document.getElementById('cam-canvas');
+  c.width=v.videoWidth; c.height=v.videoHeight;
+  c.getContext('2d').drawImage(v,0,0);
+  const data=c.toDataURL('image/jpeg',.95);
+  mostrarPreview(data);
+  pararCam();
+  runOCR(data,'image/jpeg');
+}
+
+function subir(){ document.getElementById('img-file').click(); }
+
+function handleImgFile(input){
+  const f=input.files[0]; if(!f) return;
+  const reader=new FileReader();
+  reader.onload=e=>{
+    mostrarPreview(e.target.result);
+    runOCR(e.target.result, f.type||'image/jpeg');
+  };
+  reader.readAsDataURL(f);
+  input.value='';
+}
+
+function mostrarPreview(src){
+  const pr=document.getElementById('cam-preview');
+  pr.src=src; pr.style.display='block';
+  document.getElementById('cam-ph').style.display='none';
+  document.getElementById('video').style.display='none';
+  document.getElementById('btn-retry').style.display='inline-flex';
+  document.getElementById('btn-cap').disabled=true;
+}
+
+function retomar(){
+  document.getElementById('cam-preview').style.display='none';
+  document.getElementById('btn-retry').style.display='none';
+  document.getElementById('ocr-results').classList.remove('show');
+  showAlert('ocr-alert','','');
+  ocrRowsData=[];
+  toggleCam();
+}
+
+// ── OCR VIA ANTHROPIC ─────────────────────────────────────────
+async function runOCR(dataUrl, mediaType){
+  document.getElementById('ocr-overlay').classList.add('show');
+  showAlert('ocr-alert','','');
+  document.getElementById('ocr-results').classList.remove('show');
+  setStatus('Transcribiendo con IA...');
+
+  const base64=dataUrl.replace(/^data:[^;]+;base64,/,'');
+  try{
+    const resp=await fetch('https://api.anthropic.com/v1/messages',{
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({
+        model:'claude-sonnet-4-20250514',
+        max_tokens:2000,
+        messages:[{
+          role:'user',
+          content:[
+            {type:'image',source:{type:'base64',media_type:mediaType,data:base64}},
+            {type:'text',text:`Eres experto en leer listas escritas a mano o impresas.
+Extrae TODOS los nombres y cédulas/documentos de esta imagen.
+REGLAS: números de 6-12 dígitos = cédula. Si no hay cédula para alguien, pon "".
+Responde SOLO JSON puro sin markdown:
+{"registros":[{"nombre":"nombre completo","cedula":"número o vacío"},...]}`}
+          ]
+        }]
+      })
+    });
+    const data=await resp.json();
+    if(data.error) throw new Error(data.error.message);
+    const txt=(data.content||[]).map(b=>b.text||'').join('');
+    const clean=txt.replace(/```json|```/g,'').trim();
+    const parsed=JSON.parse(clean);
+    ocrRowsData=(parsed.registros||[]).map((r,i)=>({...r,_id:i}));
+    renderOCRTable();
+    showAlert('ocr-alert','green',`✓ ${ocrRowsData.length} registro(s) transcritos. Revisa y presiona <strong>Agregar a verificación</strong>.`);
+    setStatus(ocrRowsData.length+' registros transcritos');
+  }catch(e){
+    ocrRowsData=[{nombre:'',cedula:'',_id:0}];
+    renderOCRTable();
+    showAlert('ocr-alert','amber','⚠ '+e.message+' — Ingresa los datos manualmente.');
+    setStatus('Error OCR');
+  }finally{
+    document.getElementById('ocr-overlay').classList.remove('show');
+  }
+}
+
+function renderOCRTable(){
+  const cnt=ocrRowsData.filter(r=>r.nombre.trim()||r.cedula.trim()).length;
+  document.getElementById('ocr-count').innerHTML=`👥 ${cnt} persona${cnt!==1?'s':''} en lista`;
+  document.getElementById('ocr-tbody').innerHTML=ocrRowsData.map((r,i)=>`
+    <tr>
+      <td class="td-num">${i+1}</td>
+      <td style="padding:4px 6px"><input class="cell-input" value="${esc(r.nombre)}" placeholder="Nombre..." oninput="ocrRowsData[${i}].nombre=this.value;updateOCRCount()"></td>
+      <td style="padding:4px 6px"><input class="cell-input" value="${esc(r.cedula)}" placeholder="Número..." oninput="ocrRowsData[${i}].cedula=this.value"></td>
+      <td style="padding:4px 6px"><button class="del-btn" onclick="ocrRowsData.splice(${i},1);renderOCRTable()">✕</button></td>
+    </tr>`).join('');
+  document.getElementById('ocr-results').classList.add('show');
+}
+
+function updateOCRCount(){
+  const cnt=ocrRowsData.filter(r=>r.nombre.trim()||r.cedula.trim()).length;
+  document.getElementById('ocr-count').innerHTML=`👥 ${cnt} persona${cnt!==1?'s':''} en lista`;
+}
+
+function addOCRRow(){
+  ocrRowsData.push({nombre:'',cedula:'',_id:Date.now()});
+  renderOCRTable();
+  document.getElementById('ocr-tbody').lastElementChild?.querySelector('input')?.focus();
+}
+
+function agregarOCR(){
+  const nuevos=ocrRowsData
+    .filter(r=>r.nombre.trim()||r.cedula.trim())
+    .map((r,i)=>({nombre:r.nombre.trim(),cedula:r.cedula.trim(),_row:allRows.length+i+1,_src:'📷 Foto'}));
+  if(!nuevos.length){ showAlert('ocr-alert','amber','⚠ No hay datos para agregar.'); return; }
+  allRows=[...allRows,...nuevos];
+  procesarYMostrar();
+  showAlert('ocr-alert','green',`✓ ${nuevos.length} registros agregados a verificación.`);
+  setStatus(allRows.length+' registros totales');
+}
+
+// ── CLEAR ─────────────────────────────────────────────────────
+function limpiarTodo(){
+  allRows=[]; processed=[]; ocrRowsData=[];
+  document.getElementById('results-panel').classList.remove('show');
+  document.getElementById('ocr-results').classList.remove('show');
+  document.getElementById('col-config').classList.remove('show');
+  document.getElementById('btn-verificar').disabled=true;
+  showAlert('excel-alert','','');
+  showAlert('ocr-alert','','');
+  document.getElementById('excel-input').value='';
+  document.getElementById('cam-preview').style.display='none';
+  document.getElementById('cam-ph').style.display='flex';
+  document.getElementById('btn-retry').style.display='none';
+  setStatus('Listo');
+}
+
+// ── SERVICE WORKER ────────────────────────────────────────────
+if('serviceWorker' in navigator){
+  window.addEventListener('load',()=>{
+    navigator.serviceWorker.register('sw.js').catch(()=>{});
+  });
+}
+</script>
+</body>
+</html>
